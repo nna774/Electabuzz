@@ -12,7 +12,7 @@
 set -euo pipefail
 
 # docs/batch-uplink.md の不変条件どおりタグで pin する。ブランチ追従にするな。
-BATCH_UPLINK_TAG=v3.4.2
+BATCH_UPLINK_TAG=v3.4.3
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 FIRMWARE="$(cd "$HERE/../../.." && pwd)"
