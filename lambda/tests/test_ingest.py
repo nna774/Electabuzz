@@ -365,31 +365,81 @@ def test_power_fail_skipped_when_table_unset(h, golden, monkeypatch):
     assert calls == []
 
 
-def test_reboot_recorded_when_uptime_header_present(h, golden, monkeypatch):
+# golden の batch_start_us。再起動検知はこれを使わず受信時刻基準で逆算する。
+GOLDEN_START_US = 1750000000123456
+MIN_US = 60_000_000
+
+
+def _reboot_env(h, monkeypatch, prev_boot_epoch_us=None):
     monkeypatch.setenv("NAMZ_DEVICES_TABLE", "electabuzz-devices")
     monkeypatch.setattr(h.devices, "record_batch", lambda *a, **k: None)
-    monkeypatch.setattr(h.devices, "get_device", lambda did: {"device_id": did})
+    item = {"device_id": 2}
+    if prev_boot_epoch_us is not None:
+        item["boot_epoch_us"] = prev_boot_epoch_us
+    monkeypatch.setattr(h.devices, "get_device", lambda did: dict(item))
     calls = []
-    monkeypatch.setattr(h.reboot_watch, "record_boot_epoch", lambda *a: calls.append(a))
-    ev = make_event(golden)
-    ev["headers"]["X-Elbz-Uptime-Us"] = "100000"
+
+    def record(did, boot):
+        calls.append((did, boot))
+        item["boot_epoch_us"] = boot
+
+    monkeypatch.setattr(h.reboot_watch, "record_boot_epoch", record)
+    return calls
+
+
+def _post_at(h, monkeypatch, raw: bytes, received_us: int, uptime_us: int) -> None:
+    monkeypatch.setattr(h.time, "time", lambda: received_us / 1e6)
+    ev = make_event(raw)
+    ev["headers"]["X-Elbz-Uptime-Us"] = str(uptime_us)
     assert h.handler(ev, None)["statusCode"] == 200
-    # golden の batch_start_us = 1750000000123456
-    assert calls == [(2, 1750000000123456 - 100000)]
+
+
+def test_reboot_recorded_when_uptime_header_present(h, golden, monkeypatch):
+    calls = _reboot_env(h, monkeypatch)
+    received_us = GOLDEN_START_US + 13 * MIN_US
+    _post_at(h, monkeypatch, golden, received_us, 100000)
+    # batch_start_us ではなく受信時刻から引く
+    assert calls == [(2, received_us - 100000)]
 
 
 def test_reboot_not_updated_within_drift_threshold(h, golden, monkeypatch):
     """前回値からのズレがドリフト許容(±2分)以内なら再起動とみなさない。"""
-    monkeypatch.setenv("NAMZ_DEVICES_TABLE", "electabuzz-devices")
-    monkeypatch.setattr(h.devices, "record_batch", lambda *a, **k: None)
-    prev = 1750000000123456 - 100000
-    monkeypatch.setattr(h.devices, "get_device", lambda did: {"device_id": did, "boot_epoch_us": prev})
-    calls = []
-    monkeypatch.setattr(h.reboot_watch, "record_boot_epoch", lambda *a: calls.append(a))
-    ev = make_event(golden)
-    ev["headers"]["X-Elbz-Uptime-Us"] = "100000"
-    assert h.handler(ev, None)["statusCode"] == 200
+    received_us = GOLDEN_START_US + 5 * MIN_US
+    calls = _reboot_env(h, monkeypatch, prev_boot_epoch_us=received_us - 100000 - 30_000_000)
+    _post_at(h, monkeypatch, golden, received_us, 100000)
     assert calls == []
+
+
+def test_reboot_not_detected_when_send_delay_swings(h, monkeypatch):
+    """送信遅延が13分→58分→13分と揺れても起動時刻は動かず、再起動にならない。
+
+    2026-11-30の誤報の再現。batch_start_us基準だと逆算値が45分ずれて閾値(±2分)を
+    跨いでいた。受信時刻基準なら遅延は式に入らない。
+    """
+    boot_us = GOLDEN_START_US - 6 * 60 * MIN_US
+    calls = _reboot_env(h, monkeypatch, prev_boot_epoch_us=boot_us)
+    t0 = GOLDEN_START_US
+    for i, delay_min in enumerate([13, 58, 13, 41, 58]):
+        received_us = t0 + i * 15 * MIN_US
+        raw = build(start_us=received_us - delay_min * MIN_US, device_id=2)
+        # 受信までのPOST所要時間ぶんuptimeが手前にずれる状況も入れておく
+        uptime_us = received_us - boot_us - 3_000_000
+        _post_at(h, monkeypatch, raw, received_us, uptime_us)
+    assert calls == []
+
+
+def test_reboot_detected_when_uptime_resets_despite_send_delay(h, monkeypatch):
+    """遅延が残っていても、uptimeが0付近へ戻れば本物の再起動として検知する。"""
+    boot_us = GOLDEN_START_US - 6 * 60 * MIN_US
+    calls = _reboot_env(h, monkeypatch, prev_boot_epoch_us=boot_us)
+    received_us = GOLDEN_START_US
+    raw = build(start_us=received_us - 58 * MIN_US, device_id=2)
+    _post_at(h, monkeypatch, raw, received_us, 5_000_000)
+    assert calls == [(2, received_us - 5_000_000)]
+    # 再起動後に遅延が揺れても、新しい起動時刻から動かない
+    raw = build(start_us=received_us + 15 * MIN_US - 13 * MIN_US, device_id=2)
+    _post_at(h, monkeypatch, raw, received_us + 15 * MIN_US, 5_000_000 + 15 * MIN_US)
+    assert len(calls) == 1
 
 
 def test_reboot_skipped_without_uptime_header(h, golden, monkeypatch):

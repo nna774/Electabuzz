@@ -3,6 +3,12 @@
 from common import reboot_watch
 
 
+# --- boot_epoch_from_uptime（受信時刻基準の逆算） ---
+
+def test_boot_epoch_is_received_time_minus_uptime():
+    assert reboot_watch.boot_epoch_from_uptime(1_000_000_000, 300_000) == 999_700_000
+
+
 # --- should_update_boot_epoch（ingest側。ドリフト許容±2分） ---
 
 def test_should_update_when_unset():
