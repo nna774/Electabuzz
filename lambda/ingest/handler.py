@@ -44,7 +44,7 @@ Lambda Function URL (payload v2.0) 前提。Namazu の
 - **AC入力断**: バッチの`flags`(offset 52)の`power_fail`ビットを生存台帳へ
   そのまま反映する(`lambda/common/power_fail_watch.py`)。状態遷移の判定・通知は
   watchdogが定期起動で行う
-- **再起動検知**: `X-Elbz-Uptime-Us`から`boot_epoch_us = batch_start_us - uptime_us`
+- **再起動検知**: `X-Elbz-Uptime-Us`から`boot_epoch_us = 受信時刻 - uptime_us`
   を逆算し、ドリフト許容(±2分)を超えてズレていたら生存台帳へ書く
   (`lambda/common/reboot_watch.py`)。watchdogが前回値との差分で通知する
 - **mute解除**: バッチを受信するたび`watchdog_muted`を無条件で解除する
@@ -146,7 +146,7 @@ def _handle_batch(raw: bytes, auth_device: str, headers: dict):
     fw_version = headers.get("x-elbz-fw-version", "")
     _record_liveness(b.header.device_id, b.header.batch_start_us, key, fw_version)
     _record_power_fail(b.header.device_id, b.header.flags)
-    _record_reboot(b.header.device_id, b.header.batch_start_us,
+    _record_reboot(b.header.device_id, int(time.time() * 1e6),
                    headers.get("x-elbz-uptime-us", ""))
     _record_te_anchor(b)
     _clear_mute(b.header.device_id)
@@ -203,8 +203,11 @@ def _record_power_fail(device_id: int, flags: int) -> None:
         print(f"power_fail_watch.record failed: {e!r}")
 
 
-def _record_reboot(device_id: int, batch_start_us: int, uptime_raw: str) -> None:
+def _record_reboot(device_id: int, received_us: int, uptime_raw: str) -> None:
     """稼働時間ヘッダから起動時刻を逆算し、再起動を検知したら生存台帳へ反映する。
+
+    逆算の基準は受信時刻(`received_us`)であって`batch_start_us`ではない
+    （uptimeは送信時点の値なので。→ `reboot_watch.boot_epoch_from_uptime`）。
 
     **主経路ではない。** ドリフト許容(±2分)を超えてズレた時だけ再起動とみなす
     （`reboot_watch.should_update_boot_epoch`）。テーブル未設定・ヘッダ無しなら
@@ -213,7 +216,7 @@ def _record_reboot(device_id: int, batch_start_us: int, uptime_raw: str) -> None
     if not os.environ.get("NAMZ_DEVICES_TABLE") or not uptime_raw:
         return
     try:
-        boot_epoch_us = batch_start_us - int(uptime_raw)
+        boot_epoch_us = reboot_watch.boot_epoch_from_uptime(received_us, int(uptime_raw))
         item = devices.get_device(device_id)
         prev = item.get("boot_epoch_us") if item else None
         if reboot_watch.should_update_boot_epoch(prev, boot_epoch_us):

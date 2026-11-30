@@ -32,6 +32,20 @@ def _table():
     return _table_cache
 
 
+def boot_epoch_from_uptime(received_us: int, uptime_us: int) -> int:
+    """ingestの受信時刻と稼働時間ヘッダから起動時刻を逆算する（副作用なし）。
+
+    **基準は`batch_start_us`ではなく受信時刻。** `X-Elbz-Uptime-Us`はfirmwareが
+    `pump()`の直前に書く送信時点の稼働時間なので、測定開始時刻から引くと
+    送信遅延(spill滞留)の分だけ起動時刻が早く出る。遅延が揺れると逆算値が
+    ±2分の閾値を跨いで偽の再起動になる(2026-11-30、遅延13〜58分で約15分ごとに
+    誤報 → docs/log/2026-11-30-reboot-detect-receive-time.md)。受信時刻基準なら
+    残る誤差はヘッダ書き込み〜POST完了(spill列挙・TLS・HTTP往復。通常数百ms〜
+    数秒)とLambdaの時計だけで、閾値に対して十分小さい。
+    """
+    return int(received_us) - int(uptime_us)
+
+
 def should_update_boot_epoch(prev_boot_epoch_us, new_boot_epoch_us: int) -> bool:
     """ブートepochを書き換えるべきか(=再起動を検知したか)を判定する（副作用なし）。
 
@@ -44,7 +58,7 @@ def should_update_boot_epoch(prev_boot_epoch_us, new_boot_epoch_us: int) -> bool
 
 
 def record_boot_epoch(device_id: int, boot_epoch_us: int) -> None:
-    """起動時刻(boot_epoch_us = batch_start_us - uptime_us)を記録する。
+    """起動時刻(boot_epoch_us = 受信時刻 - uptime_us)を記録する。
 
     呼び出し側(ingest)がBOOT_EPOCH_DRIFT_THRESHOLD_USを超えたズレ（＝再起動）を
     検知した時だけ呼ぶ想定。この差分検知自体が再起動検知になる。
