@@ -2,7 +2,7 @@
 
 > **状態（2026-08-23）**: **切り出しは完了し、以後 Namazu 側で18回タグを切っている。**
 > [batch-uplink](https://github.com/nna774/batch-uplink) が public で立ち `v1.0.0` が打たれた
-> のが最初。**Electabuzz の現在の pin は `v3.4.2`**（millis()一周で送信が止まる不具合の修正版。→ [log/2026-11-30-batch-uplink-millis-wrap.md](log/2026-11-30-batch-uplink-millis-wrap.md)）。 各プロジェクトはタグさえ固定していれば
+> のが最初。**Electabuzz の現在の pin は `v3.4.2`**（millis()一周で送信が止まる不具合の修正版。→ [log/2026-11-30-batch-uplink-millis-wrap.md](log/2026-11-30-batch-uplink-millis-wrap.md)）。各プロジェクトはタグさえ固定していれば
 > 自分が使いたい機能を含む版を指すだけでよく、**相手が今どのタグを指しているかはそもそも
 > 気にする必要が無い**（下記「タグで pin しろ」参照。ブランチ追従さえしていなければ
 > 相手の変更が黙って混ざることは無い）。`v3.1.0`は`devices.record_batch()`に
@@ -27,7 +27,8 @@
 > `lambda/ingest/handler.py`は該当ケースを`CrcMismatch`以外の`WireFormatError`として
 > 既に400で返しており、ingest側の変更は不要だった）。詳細は
 > [log/2026-08-11-batch-uplink-v2.12.0-bump.md](log/2026-08-11-batch-uplink-v2.12.0-bump.md)。
-> **焼き直し(実機投入)はまだ**——ホストテスト・`pio run`のビルド確認のみ済み。
+> **現在の`v3.4.2`は2026-11-30にOTAで実機device 1へ投入済み**（Lambda側も同日`terraform apply`済み。
+> → [log/2026-11-30-batch-uplink-v342-ota-deploy.md](log/2026-11-30-batch-uplink-v342-ota-deploy.md)）。
 > 最初の切り出しの経緯は [log/2026-08-03-batch-uplink-v1.0.0.md](log/2026-08-03-batch-uplink-v1.0.0.md)、
 > Electabuzz が pin を v1.6.0 へ上げた経緯は
 > [log/2026-08-07-goertzel-cpp-port.md](log/2026-08-07-goertzel-cpp-port.md)。
