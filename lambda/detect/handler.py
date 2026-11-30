@@ -6,10 +6,10 @@ Namazuのdetect(地震の震度をFFT窓で再計算する)とは判定の性質
 無く、レコード単位のしきい値判定で足りる(→ `lambda/common/grid_detect.py`)。
 
 - S3のObjectCreated(`series/*`)で起動
-- 直前バッチの最後の1レコードだけを追加取得し、境界をまたぐ周波数計算の連続性を
-  確保する。**それより過去には遡らない**——遡ると、数十秒前に既に確定済みの
-  runを毎回再解析してSlackを埋める（`grid_events.record`のセッションマージが
-  時間切れ後は「新規」と判断してしまうため）。直前バッチのキーは生存台帳の
+- 直前バッチの末尾数レコード(`grid_detect.ROCOF_CONTEXT_RECORDS`)だけを追加取得し、
+  境界をまたぐ周波数計算・RoCoFの切り欠き判定の連続性を確保する。
+  **それより過去には遡らない**——遡ると、数十秒前に既に確定済みのrunを毎回
+  再解析してSlackを埋める（`grid_events.record`のセッションマージが時間切れ後は「新規」と判断してしまうため）。直前バッチのキーは生存台帳の
   `prev_batch_key`(`batch_uplink.devices`、`track_prev_key=True`)から`GetItem`で
   引く。以前はS3の`ListObjectsV2`で探していたが、バッチ到着(実測30秒間隔)の
   たびに無期限でListが飛び続けコストを底上げしていたため置き換えた
@@ -133,6 +133,7 @@ def _process(key: str) -> None:
     else:
         prev_tail = _boundary_tail(prev, h) if prev is not None else None
         batches = ([prev_tail] if prev_tail is not None else []) + [batch]
+        context_records = len(prev_tail.records) if prev_tail is not None else 0
         samples = grid_detect.samples_from_batches(batches)
 
         detections = grid_detect.analyze(
@@ -145,6 +146,7 @@ def _process(key: str) -> None:
             nominal_v_rms_mv=NOMINAL_V_RMS_MV if VOLTAGE_DETECT_ENABLED else 0,
             rocof_threshold_hz_per_s=ROCOF_THRESHOLD_HZ_PER_S,
             freq_plausible_dev_hz=FREQ_PLAUSIBLE_DEV_HZ,
+            context_records=context_records,
         )
 
     n = notify.from_env()
@@ -186,10 +188,11 @@ def _fetch_prev_batch(bucket: str, h: wire_gridfreq.Header) -> wire_gridfreq.Bat
 
 
 def _boundary_tail(prev: wire_gridfreq.Batch, h: wire_gridfreq.Header) -> wire_gridfreq.Batch | None:
-    """直前バッチの最後の1レコードだけを、1レコードの疑似バッチとして返す。
+    """直前バッチの末尾`grid_detect.ROCOF_CONTEXT_RECORDS`件を、疑似バッチとして返す。
 
-    周波数計算(`grid_detect.samples_from_batches`)がバッチ境界をまたいで連続性を
-    保てるようにするためだけの取得で、直前バッチ全体は読まない——読むと、その
+    周波数計算(`grid_detect.samples_from_batches`)とRoCoFの切り欠き判定
+    (`grid_detect._rocof`)がバッチ境界をまたいで連続性を保てるようにするためだけの
+    取得で、直前バッチ全体は読まない——読むと、その
     バッチ内で既に確定済みのrunを毎回このバッチの到着のたびに再評価してしまい、
     `grid_events.record`が(セッションマージの時間窓を過ぎていれば)「新規」と
     誤判定してSlackを埋める。
@@ -215,9 +218,10 @@ def _boundary_tail(prev: wire_gridfreq.Batch, h: wire_gridfreq.Header) -> wire_g
     gap_s = (h.batch_start_us - last_t) / 1e6
     if nominal_dt is None or not (0.5 * nominal_dt <= gap_s <= 2.0 * nominal_dt):
         return None
-    last_r = prev.records[-1]
-    tail_header = dataclasses.replace(prev.header, batch_start_us=last_t, record_count=1)
-    return wire_gridfreq.Batch(header=tail_header, records=(last_r,))
+    k = min(grid_detect.ROCOF_CONTEXT_RECORDS, len(prev.records))
+    tail_header = dataclasses.replace(
+        prev.header, batch_start_us=prev.timestamps_us()[-k], record_count=k)
+    return wire_gridfreq.Batch(header=tail_header, records=tuple(prev.records[-k:]))
 
 
 def _fmt_time(us: int) -> str:

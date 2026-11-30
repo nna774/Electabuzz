@@ -99,7 +99,7 @@ def test_freq_deviation_ignores_none_samples():
 def test_freq_deviation_skipped_when_nominal_undetermined():
     # f_nominal_mhz=0(未判別)。基準が無い以上、判定してはいけない
     # (→ docs/wire-format.md「測っていない値がもっともらしく記録されるのが最悪」)。
-    samples = _samples([50.0, 52.0, 52.0, 52.0, 50.0])
+    samples = _samples([50.0, 50.0, 52.0, 52.0, 52.0, 50.0, 50.0])
     dets = gd.analyze(samples, **{**THRESH, "f_nominal_hz": 0.0})
     assert not [d for d in dets if d.event_type == gd.FreqDeviation]
     # RoCoF・電圧異常はf_nominalと無関係なので判定は継続する
@@ -109,7 +109,8 @@ def test_freq_deviation_skipped_when_nominal_undetermined():
 # --- analyze: RoCoF ---
 
 def test_rocof_detected_on_large_jump():
-    samples = _samples([50.0, 50.5])  # 1秒で0.5Hz変化 > 閾値0.2Hz/s
+    # 1秒で0.5Hz変化 > 閾値0.2Hz/s。前後の点で「切り欠きでない」と確かめられるよう両側に1点ずつ置く
+    samples = _samples([50.0, 50.0, 50.5, 50.5])
     dets = gd.analyze(samples, **THRESH)
     rocof_dets = [d for d in dets if d.event_type == gd.RoCoF]
     assert len(rocof_dets) == 1
@@ -120,6 +121,91 @@ def test_rocof_not_detected_under_threshold():
     samples = _samples([50.0, 50.1])  # 0.1Hz/s < 0.2Hz/s
     dets = gd.analyze(samples, **THRESH)
     assert not [d for d in dets if d.event_type == gd.RoCoF]
+
+
+def test_rocof_ignores_one_record_notch():
+    """2026-11-30の実機事例: DMAバッファの欠けで1レコードだけ0.4Hz落ちて翌秒に戻った。"""
+    samples = _samples([49.994, 49.989, 49.600, 49.998, 49.999])
+    dets = gd.analyze(samples, **THRESH)
+    assert not [d for d in dets if d.event_type == gd.RoCoF]
+
+
+def test_rocof_ignores_two_record_notch_with_small_first_step():
+    """2026-11-30 16:01の実機事例: 50.052→49.970→49.720→50.043。"""
+    samples = _samples([50.05, 50.052, 49.970, 49.720, 50.043, 50.042])
+    dets = gd.analyze(samples, **THRESH)
+    assert not [d for d in dets if d.event_type == gd.RoCoF]
+
+
+def _samples_v(freqs, vs):
+    return [gd.Sample(t_us=i * 1_000_000, freq_hz=f, v_rms_mv=v, power_fail=False)
+            for i, (f, v) in enumerate(zip(freqs, vs))]
+
+
+def test_rocof_ignores_notch_split_into_sub_threshold_steps_when_voltage_dips():
+    """2026-11-30 04:58の実機事例: 落ちる側が-0.125・-0.08に分かれ、戻る側だけ+0.21。
+    欠けたレコードは電圧が1点だけ半分近くに落ちている。"""
+    samples = _samples_v([50.038, 50.041, 49.916, 49.837, 50.047, 50.047],
+                         [10371, 10367, 5579, 10323, 10323, 10324])
+    dets = gd.analyze(samples, **THRESH)
+    assert not [d for d in dets if d.event_type == gd.RoCoF]
+
+
+def test_rocof_kept_when_voltage_steps_down_and_stays():
+    """電圧が段差で下がって戻らない(1点だけの落ち込みではない)なら欠けとみなさない。"""
+    samples = _samples_v([50.0, 50.0, 50.5, 50.5, 50.5], [10500, 10500, 9000, 9000, 9000])
+    dets = gd.analyze(samples, **THRESH)
+    assert [d for d in dets if d.event_type == gd.RoCoF]
+
+
+def test_rocof_not_judged_without_neighbours_to_confirm():
+    # 先頭の点は左隣が無く、切り欠きかどうか確かめられない(2026-11-29 19:22の事例は
+    # バッチ先頭の点が落ちていて、直前バッチの境界レコードが無かった)
+    samples = _samples([None, 49.564, 49.954, 49.955])
+    dets = gd.analyze(samples, **THRESH)
+    assert not [d for d in dets if d.event_type == gd.RoCoF]
+
+
+def test_rocof_last_pair_is_deferred_to_next_batch():
+    """末尾のペアは次の点が無いので確かめられない。次のバッチが境界レコードを
+    付けて評価し、前のバッチで評価済みのペアは数え直さない。"""
+    prev = _batch(start_us=0, freqs_hz=[50.0, 50.0, 50.0, 50.0, 50.0, 50.5])
+    dets_prev = gd.analyze(gd.samples_from_batches([prev]), **THRESH)
+    assert not [d for d in dets_prev if d.event_type == gd.RoCoF]
+
+    k = gd.ROCOF_CONTEXT_RECORDS
+    tail_h = _header(batch_start_us=prev.timestamps_us()[-k], record_count=k)
+    tail = Batch(header=tail_h, records=prev.records[-k:])
+    cycles0 = prev.records[-1].cycles_q16 / CYCLES_Q16_SCALE
+    recs = []
+    c = cycles0
+    for f in (50.5, 50.5, 50.5):
+        c += f
+        recs.append(Record(cycles_q16=int(round(c * CYCLES_Q16_SCALE)), v_rms_mv=10_500, flags=0))
+    cur = Batch(header=_header(batch_start_us=6_000_000, record_count=3), records=tuple(recs))
+
+    dets_cur = gd.analyze(gd.samples_from_batches([tail, cur]), **THRESH, context_records=k)
+    rocof = [d for d in dets_cur if d.event_type == gd.RoCoF]
+    assert len(rocof) == 1
+    assert rocof[0].onset_us == 4_000_000 and rocof[0].last_us == 5_000_000
+    assert rocof[0].peak_signed == pytest.approx(0.5)
+
+
+def test_context_records_do_not_redetect_previous_freq_deviation():
+    """境界レコードを増やしても、直前バッチ側で確定済みの周波数逸脱runは数え直さない。"""
+    prev = _batch(start_us=0, freqs_hz=[50.0, 50.0, 50.3, 50.3, 50.3, 50.3])
+    k = gd.ROCOF_CONTEXT_RECORDS
+    tail_h = _header(batch_start_us=prev.timestamps_us()[-k], record_count=k)
+    tail = Batch(header=tail_h, records=prev.records[-k:])
+    c = prev.records[-1].cycles_q16 / CYCLES_Q16_SCALE
+    recs = []
+    for f in (50.0, 50.0, 50.0):
+        c += f
+        recs.append(Record(cycles_q16=int(round(c * CYCLES_Q16_SCALE)), v_rms_mv=10_500, flags=0))
+    cur = Batch(header=_header(batch_start_us=6_000_000, record_count=3), records=tuple(recs))
+
+    dets = gd.analyze(gd.samples_from_batches([tail, cur]), **THRESH, context_records=k)
+    assert not [d for d in dets if d.event_type == gd.FreqDeviation]
 
 
 def test_rocof_skips_none_pairs():
@@ -183,7 +269,7 @@ def test_implausible_freq_from_cycles_jump_is_not_a_grid_event():
 
 
 def test_large_but_plausible_drop_is_still_detected():
-    b = _batch(start_us=0, freqs_hz=[50.0, 50.0, 46.2, 46.2, 46.2, 46.2])
+    b = _batch(start_us=0, freqs_hz=[50.0, 50.0, 50.0, 46.2, 46.2, 46.2, 46.2])
     dets = gd.analyze(
         gd.samples_from_batches([b]), f_nominal_hz=50.0,
         freq_dev_threshold_hz=0.15, freq_dev_hold_records=3,

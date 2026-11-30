@@ -22,6 +22,15 @@ VoltageAnomaly = "voltage_anomaly"
 # 記録間隔の異常(測定器側の故障。系統の事象ではない)。
 RecordCadence = "record_cadence"
 
+# RoCoFの判定で直前バッチから借りる末尾レコード数(→ `_rocof`)。前のバッチが
+# 評価できなかった末尾ペアを確かめるには、その2点の周波数と前後1点ずつが要り、
+# 周波数の計算にさらに1点前のcyclesが要るので4件。
+ROCOF_CONTEXT_RECORDS = 4
+# 1レコードだけ電圧(v_rms)が前後の点の小さい方のこの比率を下回ったら、その窓の
+# サンプルが欠けたとみなす(→ `_rocof`)。2026-08〜11の全実データ(約200万レコード)で
+# 0.95を下回ったのは2026-11-30の欠け事例だけ(欠けた点は0.28〜0.78)。
+SAMPLE_LOSS_V_RATIO = 0.9
+
 
 @dataclass(frozen=True)
 class Sample:
@@ -135,6 +144,7 @@ def analyze(
     nominal_v_rms_mv: float,
     rocof_threshold_hz_per_s: float,
     freq_plausible_dev_hz: float = 5.0,
+    context_records: int = 0,
 ) -> list[Detection]:
     """しきい値判定。`samples`は時系列順(1つの`analyze()`呼び出しは1デバイスぶん)。
 
@@ -149,6 +159,10 @@ def analyze(
     公称から`freq_plausible_dev_hz`を超えて外れた周波数は系統の値ではなく
     cycles跳躍等の測定不良なので、周波数逸脱・RoCoFのどちらにも使わない
     (→ docs/log/2026-09-01-cycles-jump-wifi-reconnect-correlation.md)。
+
+    `context_records`は先頭に付けた直前バッチ末尾のレコード数(→ `ROCOF_CONTEXT_RECORDS`)。
+    RoCoFの判定に前後の点を見るためだけに付けるもので、周波数逸脱・電圧異常は
+    従来どおり末尾1レコード(周波数は計算しない)だけを境界として見る。
     """
     detections: list[Detection] = []
 
@@ -159,6 +173,13 @@ def analyze(
             else s
             for s in samples
         ]
+
+    rocof_samples = samples
+    if context_records > 0:
+        # 周波数逸脱・電圧異常は、直前バッチで確定済みのrunを再検出しないよう
+        # 末尾1レコード(周波数無し)だけを境界として残す。
+        head = samples[context_records - 1]
+        samples = [dataclasses.replace(head, freq_hz=None)] + samples[context_records:]
 
     # f_nominal_hz<=0は「未判別」(→ docs/wire-format.md)。基準が無いのに逸脱は
     # 判定できないので、このバッチでは周波数逸脱の判定を丸ごとスキップする
@@ -192,14 +213,66 @@ def analyze(
             detections.append(Detection(
                 VoltageAnomaly, samples[start].t_us, samples[end - 1].t_us, abs(signed), signed))
 
-    for prev, cur in zip(samples, samples[1:]):
-        if prev.freq_hz is None or cur.freq_hz is None:
-            continue
-        dt_s = (cur.t_us - prev.t_us) / 1e6
-        if dt_s <= 0:
-            continue
-        rocof = (cur.freq_hz - prev.freq_hz) / dt_s
-        if abs(rocof) > rocof_threshold_hz_per_s:
-            detections.append(Detection(RoCoF, prev.t_us, cur.t_us, abs(rocof), rocof))
-
+    detections.extend(_rocof(rocof_samples, rocof_threshold_hz_per_s, context_records))
     return detections
+
+
+def _slope(a: Sample, b: Sample) -> float | None:
+    if a.freq_hz is None or b.freq_hz is None:
+        return None
+    dt_s = (b.t_us - a.t_us) / 1e6
+    if dt_s <= 0:
+        return None
+    return (b.freq_hz - a.freq_hz) / dt_s
+
+
+def _rocof(samples: list[Sample], threshold: float, context_records: int) -> list[Detection]:
+    """RoCoFを、1点だけ飛んで翌秒に戻る「切り欠き」を除いて判定する。
+
+    I2SのDMAバッファが黙って欠けると(→ docs/log/2026-11-30-rocof-false-alarm-sample-loss.md)、
+    そのレコード1点だけ周波数が0.2〜0.45Hz落ちて翌秒には戻り、電圧(v_rms)も同じ1点だけ
+    落ちる。系統周波数は慣性があるので1秒で0.4Hz動いて1秒で戻ることは無く、
+    これはRoCoFではなく測定の欠けだ。
+
+    隣接2点(i, i+1)の変化を、両端の点がどちらも「切り欠きではない」と確かめられた
+    ときだけ評価する。点jが切り欠きでないと言えるのは、j-1・j・j+1の周波数が揃っていて、
+    j前後の傾きが両方しきい値を超えかつ逆符号、という形になっていないとき。
+    前後の点が欠けていて確かめられない点は評価しない(疑わしきは騒がない)。
+
+    欠けが2レコードにまたがると、落ちる側の1歩がしきい値未満に分かれて上の形に
+    ならないことがある(50.041→49.916→49.837→50.047)。その場合も欠けたレコードは
+    電圧が1点だけ落ちる(`SAMPLE_LOSS_V_RATIO`)ので、そのレコードと、そのcyclesを
+    起点に周波数を求める次のレコードを使わない。
+
+    バッチ末尾の点は次の点が無いので確かめられず、末尾のペアはこのバッチでは
+    評価しない——次のバッチが`context_records`件の境界レコードを付けて評価する。
+    逆に境界レコード同士のペアは前のバッチで評価済みなので数えない
+    (境界側の点を含むペアは、前のバッチで評価できなかった末尾ペアだけ)。
+    """
+    n = len(samples)
+    lossy = set()
+    for j in range(1, n - 1):
+        ref = min(samples[j - 1].v_rms_mv, samples[j + 1].v_rms_mv)
+        if ref > 0 and samples[j].v_rms_mv < SAMPLE_LOSS_V_RATIO * ref:
+            lossy.update((j, j + 1))
+
+    def confirmed(j: int) -> bool:
+        if j <= 0 or j >= n - 1 or j in lossy:
+            return False
+        before = _slope(samples[j - 1], samples[j])
+        after = _slope(samples[j], samples[j + 1])
+        if before is None or after is None:
+            return False
+        return not (abs(before) > threshold and abs(after) > threshold and before * after < 0)
+
+    # 前のバッチは自分の末尾ペア(n'-2, n'-1)だけを評価できていない。それは境界レコードの
+    # 最後の2点に当たるので、そこから評価を始める。
+    first = max(context_records - 2, 0)
+    out = []
+    for i in range(first, n - 1):
+        rocof = _slope(samples[i], samples[i + 1])
+        if rocof is None or abs(rocof) <= threshold:
+            continue
+        if confirmed(i) and confirmed(i + 1):
+            out.append(Detection(RoCoF, samples[i].t_us, samples[i + 1].t_us, abs(rocof), rocof))
+    return out

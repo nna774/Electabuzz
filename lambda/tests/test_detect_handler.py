@@ -124,8 +124,27 @@ def test_prev_boundary_sample_batch_uses_devices_prev_key(monkeypatch):
 
     assert seen_keys == ["series/2026/08/23/00/0001-x.bin"]
     assert tail is not None
-    assert tail.header.record_count == 1
-    assert tail.records[0].cycles_q16 == prev_batch.records[-1].cycles_q16
+    # 直前バッチが境界レコード数より短ければ、あるだけ返す
+    assert tail.header.record_count == 2
+    assert tail.records == prev_batch.records
+    assert tail.timestamps_us() == prev_batch.timestamps_us()
+
+
+def test_prev_boundary_tail_takes_last_context_records(monkeypatch):
+    h = load_handler("detect")
+    monkeypatch.setenv("ELBZ_BUCKET", "elbz-test-bucket")
+    records = tuple(Record(cycles_q16=i * 65536 * 50, v_rms_mv=10_300, flags=0) for i in range(30))
+    prev_batch = Batch(header=_header(batch_start_us=0, record_count=30), records=records)
+    monkeypatch.setattr(h.devices, "get_device",
+                        lambda device_id: {"prev_batch_key": "series/2026/08/23/00/0001-x.bin"})
+    monkeypatch.setattr(h.s3, "get_object", lambda Bucket, Key: {"Body": FakeBody(b"dummy")})
+    monkeypatch.setattr(h.wire_gridfreq, "parse", lambda body: prev_batch)
+
+    tail = _tail(h, _header(batch_start_us=30_000_000, record_count=30))
+
+    k = h.grid_detect.ROCOF_CONTEXT_RECORDS
+    assert tail.records == records[-k:]
+    assert tail.timestamps_us() == prev_batch.timestamps_us()[-k:]
 
 
 def test_prev_boundary_sample_batch_none_when_no_prev_key(monkeypatch):
