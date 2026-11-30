@@ -1,15 +1,13 @@
 # batch-uplink: 共通ライブラリの切り出し
 
-> **状態（2026-08-23）**: **切り出しは完了し、以後 Namazu 側で18回タグを切っている。**
+> **状態（2026-11-30）**: **切り出しは完了し、以後は Namazu・Electabuzz の両側から必要に応じてタグを切っている。**
 > [batch-uplink](https://github.com/nna774/batch-uplink) が public で立ち `v1.0.0` が打たれた
 > のが最初。**Electabuzz の現在の pin は `v3.4.3`**（millis()一周で送信が止まる不具合(v3.4.2)と、0バイトの退避ファイルで送信が詰まる不具合(v3.4.3)の修正版。→ [log/2026-11-30-batch-uplink-millis-wrap.md](log/2026-11-30-batch-uplink-millis-wrap.md)、[log/2026-11-30-batch-uplink-v343-empty-spill.md](log/2026-11-30-batch-uplink-v343-empty-spill.md)）。各プロジェクトはタグさえ固定していれば
 > 自分が使いたい機能を含む版を指すだけでよく、**相手が今どのタグを指しているかはそもそも
 > 気にする必要が無い**（下記「タグで pin しろ」参照。ブランチ追従さえしていなければ
-> 相手の変更が黙って混ざることは無い）。`v3.1.0`は`devices.record_batch()`に
-> Electabuzz detect固有のオプトイン引数`track_prev_key`を足した版で、Namazu側は
-> 使わない(デフォルトFalseで挙動不変)ため今回タグを追従していないが、それは
-> 特筆すべき事態ではない。経緯は
-> [log/2026-08-23-detect-listobjectsv2-cost-and-prev-batch-key-design.md](log/2026-08-23-detect-listobjectsv2-cost-and-prev-batch-key-design.md)。
+> 相手の変更が黙って混ざることは無い）。Electabuzz が使う`devices.record_batch()`の
+> オプトイン引数`track_prev_key`は`v3.1.0`で入った(→
+> [log/2026-08-23-detect-listobjectsv2-cost-and-prev-batch-key-design.md](log/2026-08-23-detect-listobjectsv2-cost-and-prev-batch-key-design.md))。
 > `v1.1.0`〜`v2.12.0` はいずれも Namazu が OTA・リモート再起動・生存台帳表示・実機で踏んだ
 > 障害(WDTパニックでの取りこぼし、ヒープ断片化)の対策のために追加したもので、
 > `v1.x` は全て `Uploader` の新規オプトイン引数(既定値で従来どおり)か新規メソッドだった。
@@ -27,8 +25,8 @@
 > `lambda/ingest/handler.py`は該当ケースを`CrcMismatch`以外の`WireFormatError`として
 > 既に400で返しており、ingest側の変更は不要だった）。詳細は
 > [log/2026-08-11-batch-uplink-v2.12.0-bump.md](log/2026-08-11-batch-uplink-v2.12.0-bump.md)。
-> **`v3.4.2`は2026-11-30にOTAで実機device 1へ投入済み**（Lambda側も同日`terraform apply`済み。`v3.4.3`はまだ配っていない。
-> → [log/2026-11-30-batch-uplink-v342-ota-deploy.md](log/2026-11-30-batch-uplink-v342-ota-deploy.md)）。
+> **現在の`v3.4.3`は2026-11-30にOTAで実機device 1へ投入済み**（Lambda側も同日`terraform apply`済み。
+> → [log/2026-11-30-v343-and-reboot-detect-deploy.md](log/2026-11-30-v343-and-reboot-detect-deploy.md)）。
 > 最初の切り出しの経緯は [log/2026-08-03-batch-uplink-v1.0.0.md](log/2026-08-03-batch-uplink-v1.0.0.md)、
 > Electabuzz が pin を v1.6.0 へ上げた経緯は
 > [log/2026-08-07-goertzel-cpp-port.md](log/2026-08-07-goertzel-cpp-port.md)。
