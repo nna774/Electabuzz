@@ -7,6 +7,7 @@
 
 | 日付 | 何が決まったか | 詳細 |
 |---|---|---|
+| 2026-11-30 | **batch-uplink v3.4.3(`de12dd6`)をOTAで配り、再起動検知の修正(#103)と合わせて`terraform apply`した。** apply後15分、偽の再起動通知は出ていない(OTAによる本物の1回だけ)。別件として、spillから遅れて届いたバッチでRoCoF通知が約20件出た(計測が乱れた区間を拾った疑い、未確認)。PR #101へのレビューの指摘(送信順とdetectのガード、タイムアウト短縮の根拠、古い記述、`.venv`の版)にも対応した | [log/2026-11-30-v343-and-reboot-detect-deploy.md](log/2026-11-30-v343-and-reboot-detect-deploy.md) |
 | 2026-11-30 | **再起動検知の起動時刻逆算を`batch_start_us`基準から受信時刻基準へ直した。** uptimeヘッダは送信時点の値なので、送信遅延の揺れが逆算値に乗って偽の再起動になっていた。未デプロイ。Namazuの`device_meta.py`も同じ形で直せる | [log/2026-11-30-reboot-detect-receive-time.md](log/2026-11-30-reboot-detect-receive-time.md) |
 | 2026-11-30 | **batch-uplink v3.4.2(`88f5175`)をOTAで実機へ配り、Lambdaも`terraform apply`した。シリアルで、12.7分周期の劣化はv3.1.0のspill全件列挙(1250件で約12分、mutexを握ったまま)だったと確かめた。** 新版では起動時の数え上げが約1.8秒になり、30秒周期・PPSロックに戻った。11/29の送信停止中の11時間分はspillからほぼ全部着弾した。spillが2件のまま残る理由は未確認 | [log/2026-11-30-batch-uplink-v342-ota-deploy.md](log/2026-11-30-batch-uplink-v342-ota-deploy.md) |
 | 2026-11-30 | **v3.4.2を配った後にspillが2件残った原因は、0バイトの退避ファイルだった。batch-uplinkで直し(v3.4.3)、pinを上げた(実機配信はまだ)。** 05:32に書きかけで途切れたファイルが先頭に居座り、`malloc(0)`がNULLを返して「読めなかった」扱いになるだけで消えず、後続を永遠に止めていた。POSTの手前で止まるので`discardSpillOn400`も効かなかった。修正版を一時的にシリアルで焼いて詰まりが解けることを実機で確かめた | [log/2026-11-30-batch-uplink-v343-empty-spill.md](log/2026-11-30-batch-uplink-v343-empty-spill.md) |
