@@ -7,6 +7,7 @@
 
 | 日付 | 何が決まったか | 詳細 |
 |---|---|---|
+| 2026-11-30 | **再起動検知の起動時刻逆算を`batch_start_us`基準から受信時刻基準へ直した。** uptimeヘッダは送信時点の値なので、送信遅延の揺れが逆算値に乗って偽の再起動になっていた。未デプロイ。Namazuの`device_meta.py`も同じ形で直せる | [log/2026-11-30-reboot-detect-receive-time.md](log/2026-11-30-reboot-detect-receive-time.md) |
 | 2026-11-30 | **「今朝から再起動しつづけている」を調べた。実際の再起動は1回だけで、発端はbatch-uplink v3.1.0の`millis()`一周(49.7日)で送信が止まる不具合だった。** 11/29 18:44にuptimeが2^32 msちょうどに達して送信停止、11時間後の05:34に1回だけ再起動した。以後の「再起動を検知」通知は、送信遅延の揺れでingestの起動時刻逆算(`batch_start_us - uptime_us`)がブレた誤報。Namazu側で直したv3.4.2へpinを上げた(実機配信はまだ)。再起動後に約12.7分周期でしか回らない劣化は未確認 | [log/2026-11-30-batch-uplink-millis-wrap.md](log/2026-11-30-batch-uplink-millis-wrap.md) |
 | 2026-11-19 | **detectの通知過多修正(PR #99)を`terraform apply`し、実クラウドで確認した。** 電圧異常の判定停止・周波数の妥当範囲が反映され、本番テーブルで最新セッションへのポインタが正しく作られ引けること、`/events`が新しい順に返ることを確認した。継続中の逸脱が再通知されないことは次の実際の逸脱待ち | [log/2026-11-19-detect-notification-flood-deploy.md](log/2026-11-19-detect-notification-flood-deploy.md) |
 | 2026-11-19 | **detectの通知過多を直した。** 最新セッションを`scan(Limit=1000)`で探していたため、イベントが1000件を超えた09-30以降は継続中の逸脱がバッチごとに新規通知されていた。最新セッションへのポインタ項目で結合し直し、校正が狂っている電圧異常の判定を止め(`voltage_detection_enabled=false`)、公称±5Hz外の周波数を測定不良として判定から外し、通知文に向きと実測値を出した | [log/2026-11-19-detect-notification-flood.md](log/2026-11-19-detect-notification-flood.md) |

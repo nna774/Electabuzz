@@ -223,8 +223,14 @@ watchdogが読む状態は`lambda/ingest/handler.py`が毎バッチ書く。い�
 - `power_fail`(bool): `lambda/common/power_fail_watch.py`。バッチの`flags`を
   そのまま反映するだけで、状態遷移の判定はwatchdog側に持つ
 - `boot_epoch_us`: `lambda/common/reboot_watch.py`。`X-Elbz-Uptime-Us`ヘッダから
-  `batch_start_us - uptime_us`を逆算し、前回値からTimeSyncのドリフト許容(±2分)を
-  超えてズレていたときだけ書く。**`X-Elbz-Reset-Reason`相当のヘッダはfirmware側が
+  **`受信時刻 - uptime_us`**を逆算し、前回値からTimeSyncのドリフト許容(±2分)を
+  超えてズレていたときだけ書く。uptimeはfirmwareが`pump()`直前に書く**送信時点**の
+  値なので、基準も送信時点に近い受信時刻に揃える。**`batch_start_us`(測定開始時刻)を
+  基準にしないのは**、spillに滞留したバッチでは送信遅延がそのまま逆算値に乗り、遅延が
+  揺れるたびに偽の再起動になるため(2026-11-30に実際に約15分ごとの誤報を出した →
+  [log/2026-11-30-reboot-detect-receive-time.md](log/2026-11-30-reboot-detect-receive-time.md))。
+  残る誤差はヘッダ書き込み〜受信(spill探索・TLS・HTTP往復)で、batch-uplink v3.4.2なら
+  数秒以下。**`X-Elbz-Reset-Reason`相当のヘッダはfirmware側が
   未対応**なのでNamazuの`device_meta.py`と違い`reset_reason`は持たない
 - `watchdog_muted`の解除: バッチを受信するたび無条件で`REMOVE`する
   (`lambda/common/watchdog_mute.py`)。mute中のデバイスから実際に送信が来た瞬間に

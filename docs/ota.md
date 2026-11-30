@@ -119,7 +119,7 @@ OTAのトリガーに使う`extraRequestHeaderNames`機構は、他の運用情�
 |---|---|---|
 | `X-Elbz-Fw-Version` | `ELBZ_FW_VERSION`(ビルド時のgit短縮hash) | 生存台帳の`fw_version`として保存。ダッシュボードの`/devices`表示・OTA達成判定に使う |
 | `X-Elbz-Heap-Free` | `ESP.getFreeHeap()` | 実機の健全性の粗い指標 |
-| `X-Elbz-Uptime-Us` | `esp_timer_get_time()`の生値 | 再起動の有無を後から見分けられる(ただし`boot_epoch_us`への逆算はまだ未実装。→ [open-questions.md](open-questions.md)) |
+| `X-Elbz-Uptime-Us` | `esp_timer_get_time()`の生値 | ingestが`受信時刻 - uptime_us`で起動時刻(`boot_epoch_us`)を逆算し、再起動検知に使う(→ [cloud.md](cloud.md)「watchdog」) |
 
 `fw_version`は生存台帳(DynamoDB)へ保存し、`api`の`/devices`・ダッシュボード
 から見える。heap/uptimeは台帳スキーマに含めておらず、ingestがCloudWatch
