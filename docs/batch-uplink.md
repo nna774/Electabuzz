@@ -27,7 +27,8 @@
 > `lambda/ingest/handler.py`は該当ケースを`CrcMismatch`以外の`WireFormatError`として
 > 既に400で返しており、ingest側の変更は不要だった）。詳細は
 > [log/2026-08-11-batch-uplink-v2.12.0-bump.md](log/2026-08-11-batch-uplink-v2.12.0-bump.md)。
-> **焼き直し(実機投入)はまだ**——ホストテスト・`pio run`のビルド確認のみ済み。
+> **`v3.4.2`は2026-11-30にOTAで実機device 1へ投入済み**（Lambda側も同日`terraform apply`済み。`v3.4.3`はまだ配っていない。
+> → [log/2026-11-30-batch-uplink-v342-ota-deploy.md](log/2026-11-30-batch-uplink-v342-ota-deploy.md)）。
 > 最初の切り出しの経緯は [log/2026-08-03-batch-uplink-v1.0.0.md](log/2026-08-03-batch-uplink-v1.0.0.md)、
 > Electabuzz が pin を v1.6.0 へ上げた経緯は
 > [log/2026-08-07-goertzel-cpp-port.md](log/2026-08-07-goertzel-cpp-port.md)。

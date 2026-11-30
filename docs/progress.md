@@ -7,6 +7,7 @@
 
 | 日付 | 何が決まったか | 詳細 |
 |---|---|---|
+| 2026-11-30 | **batch-uplink v3.4.2(`88f5175`)をOTAで実機へ配り、Lambdaも`terraform apply`した。シリアルで、12.7分周期の劣化はv3.1.0のspill全件列挙(1250件で約12分、mutexを握ったまま)だったと確かめた。** 新版では起動時の数え上げが約1.8秒になり、30秒周期・PPSロックに戻った。11/29の送信停止中の11時間分はspillからほぼ全部着弾した。spillが2件のまま残る理由は未確認 | [log/2026-11-30-batch-uplink-v342-ota-deploy.md](log/2026-11-30-batch-uplink-v342-ota-deploy.md) |
 | 2026-11-30 | **v3.4.2を配った後にspillが2件残った原因は、0バイトの退避ファイルだった。batch-uplinkで直し(v3.4.3)、pinを上げた(実機配信はまだ)。** 05:32に書きかけで途切れたファイルが先頭に居座り、`malloc(0)`がNULLを返して「読めなかった」扱いになるだけで消えず、後続を永遠に止めていた。POSTの手前で止まるので`discardSpillOn400`も効かなかった。修正版を一時的にシリアルで焼いて詰まりが解けることを実機で確かめた | [log/2026-11-30-batch-uplink-v343-empty-spill.md](log/2026-11-30-batch-uplink-v343-empty-spill.md) |
 | 2026-11-30 | **「今朝から再起動しつづけている」を調べた。実際の再起動は1回だけで、発端はbatch-uplink v3.1.0の`millis()`一周(49.7日)で送信が止まる不具合だった。** 11/29 18:44にuptimeが2^32 msちょうどに達して送信停止、11時間後の05:34に1回だけ再起動した。以後の「再起動を検知」通知は、送信遅延の揺れでingestの起動時刻逆算(`batch_start_us - uptime_us`)がブレた誤報。Namazu側で直したv3.4.2へpinを上げた(実機配信はまだ)。再起動後に約12.7分周期でしか回らない劣化は未確認 | [log/2026-11-30-batch-uplink-millis-wrap.md](log/2026-11-30-batch-uplink-millis-wrap.md) |
 | 2026-11-19 | **detectの通知過多修正(PR #99)を`terraform apply`し、実クラウドで確認した。** 電圧異常の判定停止・周波数の妥当範囲が反映され、本番テーブルで最新セッションへのポインタが正しく作られ引けること、`/events`が新しい順に返ることを確認した。継続中の逸脱が再通知されないことは次の実際の逸脱待ち | [log/2026-11-19-detect-notification-flood-deploy.md](log/2026-11-19-detect-notification-flood-deploy.md) |
